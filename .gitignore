@@ -1,0 +1,23 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.DS_Store
+.idea/
+.vscode/
+.claude/
+test-results/
+
+# На случай, если секреты по ошибке окажутся в проекте:
+abs-secrets/
+.env
+auth.json
+auth.prev.json
+login.json
+runs.json
+variants.json
+testdata.json
+testdata.local.json
+*.png
+trace.zip
