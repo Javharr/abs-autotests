@@ -26,6 +26,11 @@ BASE_ID, BASE_NAME = "base", "Основной"
 MAX_VARIANTS = 30
 PRE_HEADER = "# Предусловия:"
 PRE_LINE = "#   "
+DESC_HEADER = "# Описание:"
+PRIORITY_PREFIX = "# Приоритет: "
+LABELS_PREFIX = "# Метки: "
+PRIORITIES = ["Высший", "Высокий", "Средний", "Низкий", "Низший"]
+DEFAULT_PRIORITY = "Средний"
 KEYS = ("Enter", "Escape", "Tab", "F5", "ArrowDown", "ArrowUp", "Backspace", "Delete")
 
 _run_lock = threading.Lock()
@@ -97,9 +102,9 @@ def _head_comments(lines: list[str]) -> int:
     return next((i for i, line in enumerate(lines) if not line.startswith("#")), len(lines))
 
 
-def _pre_span(lines: list[str]) -> tuple[int, int] | None:
+def _pre_span(lines: list[str], header: str = PRE_HEADER) -> tuple[int, int] | None:
     head = _head_comments(lines)
-    start = next((i for i in range(head) if lines[i].rstrip() == PRE_HEADER), None)
+    start = next((i for i in range(head) if lines[i].rstrip() == header), None)
     if start is None:
         return None
     end = start + 1
@@ -108,23 +113,59 @@ def _pre_span(lines: list[str]) -> tuple[int, int] | None:
     return start, end
 
 
-def _preconditions(code: str) -> str:
+def _preconditions(code: str, header: str = PRE_HEADER) -> str:
     lines = code.split("\n")
-    span = _pre_span(lines)
+    span = _pre_span(lines, header)
     if not span:
         return ""
     return "\n".join(line[len(PRE_LINE):] if line.startswith(PRE_LINE) else "" for line in lines[span[0] + 1:span[1]])
 
 
-def _with_preconditions(code: str, text: str) -> str:
+def _with_preconditions(code: str, text: str, header: str = PRE_HEADER) -> str:
     lines = code.split("\n")
-    span = _pre_span(lines)
+    span = _pre_span(lines, header)
     if span:
         del lines[span[0]:span[1]]
     if text:
         at = _head_comments(lines)
-        lines[at:at] = [PRE_HEADER] + [PRE_LINE + line if line else "#" for line in text.split("\n")]
+        lines[at:at] = [header] + [PRE_LINE + line if line else "#" for line in text.split("\n")]
     return "\n".join(lines)
+
+
+def _field(code: str, prefix: str) -> str:
+    """Поле карточки в одну строку (приоритет, метки): комментарий в шапке файла."""
+    lines = code.split("\n")
+    return next((line[len(prefix):].strip() for line in lines[:_head_comments(lines)] if line.startswith(prefix)), "")
+
+
+def _with_field(code: str, prefix: str, value: str) -> str:
+    lines = code.split("\n")
+    head = _head_comments(lines)
+    lines[:head] = [line for line in lines[:head] if not line.startswith(prefix)]
+    if value:
+        # сразу под первыми строками шапки, выше описания и предусловий
+        at = next((i for i in range(_head_comments(lines)) if lines[i].rstrip() in (DESC_HEADER, PRE_HEADER)),
+                  _head_comments(lines))
+        lines.insert(at, prefix + value)
+    return "\n".join(lines)
+
+
+def _labels(code: str) -> list[str]:
+    return [label for label in (part.strip() for part in _field(code, LABELS_PREFIX).split(",")) if label]
+
+
+def _priority(code: str) -> str:
+    value = _field(code, PRIORITY_PREFIX)
+    return value if value in PRIORITIES else DEFAULT_PRIORITY
+
+
+def _carry_notes(code: str, old: str) -> str:
+    """Переносит поля карточки (описание, предусловия, приоритет, метки) из прежней записи в новую."""
+    for header in (DESC_HEADER, PRE_HEADER):
+        code = _with_preconditions(code, _preconditions(old, header), header)
+    for prefix in (LABELS_PREFIX, PRIORITY_PREFIX):
+        code = _with_field(code, prefix, _field(old, prefix))
+    return code
 
 
 def _safe_text(kind: str, slug: str, text: str) -> None:
@@ -426,9 +467,10 @@ def process_raw(slug: str, title: str = "") -> dict:
 
     _sync_example(slug, result.values)
 
-    # предусловия при перезаписи остаются (ожидаемые результаты уходят вместе со старыми шагами)
+    # описание, предусловия, приоритет и метки при перезаписи остаются
+    # (ожидаемые результаты уходят вместе со старыми шагами)
     old = next((file for file in (_review(slug), _ready(slug)) if file.exists()), None)
-    code = _with_preconditions(result.code, _preconditions(_read(old)) if old else "")
+    code = _carry_notes(result.code, _read(old)) if old else result.code
 
     _ready(slug).unlink(missing_ok=True)
     _review(slug).unlink(missing_ok=True)
@@ -519,9 +561,12 @@ def list_tests() -> list[dict]:
             slug = file.stem[len("test_"):]
             run = runs.get(slug)
             cases = run.get("cases", []) if run else []
+            code = _read(file)
             items.append({
                 "slug": slug,
-                "title": _title(_read(file), slug),
+                "title": _title(code, slug),
+                "priority": _priority(code),
+                "labels": _labels(code),
                 "status": status,
                 "keys": len(testdata.get(slug, {})),
                 "variants": 1 + len(variants.get(slug, [])),
@@ -583,6 +628,10 @@ def detail(slug: str, kind: str = "test") -> dict:
         "file": shown,
         "code": code,
         "preconditions": _preconditions(code),
+        "description": _preconditions(code, DESC_HEADER),
+        "priority": _priority(code),
+        "priorities": PRIORITIES,
+        "labels": _labels(code),
         "parsed": lay is not None,
         "warnings": find_warnings(code, values, config.base_url()) if status == "review" else [],
         "steps": steps,
@@ -777,19 +826,34 @@ def edit_steps(slug: str, kind: str, op: str, index: int = 0, **args) -> dict:
 
 
 def set_note(slug: str, kind: str, what: str, text: str, index: int = 0) -> dict:
-    """Описание тест-кейса словами: предусловия ("pre") или ожидаемый результат шага ("expect").
+    """Поля карточки словами: описание ("desc"), предусловия ("pre"), приоритет ("priority"),
+    метки ("labels") или ожидаемый результат шага ("expect").
 
     На выполнение не влияет: в коде это комментарии. Поэтому результат последнего запуска не сбрасывается.
     """
     slug, file = _existing(slug, kind)
     code = _read(file)
-    if what == "pre":
+    if what in ("pre", "desc"):
         rows = [" ".join(line.split()) for line in str(text).strip().splitlines()]
         text = "\n".join(rows)
         if len(rows) > 30 or len(text) > 2000:
-            raise RecorderError("Слишком длинный текст предусловий (не больше 30 строк)")
+            raise RecorderError("Слишком длинный текст (не больше 30 строк)")
         _safe_text(kind, slug, text)
-        new = _with_preconditions(code, text)
+        new = _with_preconditions(code, text, PRE_HEADER if what == "pre" else DESC_HEADER)
+    elif what == "priority":
+        if text not in PRIORITIES:
+            raise RecorderError("Неизвестный приоритет")
+        new = _with_field(code, PRIORITY_PREFIX, "" if text == DEFAULT_PRIORITY else text)
+    elif what == "labels":
+        labels: list[str] = []
+        for part in str(text).replace(";", ",").split(","):
+            label = " ".join(part.split())
+            if label and label.lower() not in [known.lower() for known in labels]:
+                labels.append(label)
+        if len(labels) > 10 or any(len(label) > 30 for label in labels):
+            raise RecorderError("Меток не больше 10, каждая не длиннее 30 символов")
+        _safe_text(kind, slug, ", ".join(labels))
+        new = _with_field(code, LABELS_PREFIX, ", ".join(labels))
     elif what == "expect":
         text = " ".join(str(text).split())
         if len(text) > 300:

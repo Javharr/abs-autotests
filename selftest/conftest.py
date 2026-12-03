@@ -15,8 +15,15 @@ from recorder import service
 
 DEMO = "http://127.0.0.1:8770"
 
-RAW_PAYMENT = '''import re
+# Как у настоящего рекордера: он дописывает в запись свою фикстуру с параметрами запуска.
+RAW_PAYMENT = '''import pytest
+import re
 from playwright.sync_api import Page, expect
+
+
+@pytest.fixture(scope="session")
+def browser_context_args(browser_context_args, playwright):
+    return {"ignore_https_errors": True}
 
 
 def test_example(page: Page) -> None:

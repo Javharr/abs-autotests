@@ -39,6 +39,14 @@ def test_sanitize_moves_values_out_of_code():
     compile(result.code, "x", "exec")
 
 
+def test_sanitize_drops_recorder_fixture():
+    """Фикстура рекордера перекрыла бы conftest.py: тест остался бы без адреса стенда и без входа."""
+    code = sanitize(RAW_PAYMENT, "payment", "http://127.0.0.1:8770").code
+    assert "browser_context_args" not in code and "import pytest" not in code
+    assert "def test_payment(page: Page, td) -> None:" in code
+    compile(code, "payment", "exec")
+
+
 def test_sanitize_drops_click_before_typing_only():
     result = sanitize(RAW_PAYMENT, "pay", DEMO)
     assert result.code.count(".click()") == 2  # ссылка и кнопка остались, клики по полям ушли
@@ -223,6 +231,34 @@ def test_notes_live_in_code_and_refuse_real_data(box):
     assert "Ожидается" not in code_of()
     service.set_note(SLUG, "test", "pre", "")
     assert service.detail(SLUG)["preconditions"] == ""
+    compile(code_of(), "x", "exec")
+
+
+def test_card_fields_live_in_code_and_survive_rerecord(box):
+    service.record("Новый платёж")
+    service.set_note(SLUG, "test", "desc", "Проверяет создание платежа\nоперационистом")
+    service.set_note(SLUG, "test", "pre", "Есть счёт")
+    service.set_note(SLUG, "test", "priority", "Высокий")
+    service.set_note(SLUG, "test", "labels", "платежи,  смоук; Платежи")
+    detail = service.detail(SLUG)
+    assert detail["description"] == "Проверяет создание платежа\nоперационистом"
+    assert (detail["preconditions"], detail["priority"], detail["labels"]) == ("Есть счёт", "Высокий", ["платежи", "смоук"])
+    assert "# Приоритет: Высокий" in code_of() and "# Метки: платежи, смоук" in code_of()
+    listed = service.list_tests()[0]
+    assert (listed["priority"], listed["labels"]) == ("Высокий", ["платежи", "смоук"])
+    with pytest.raises(RecorderError, match="Неизвестный приоритет"):
+        service.set_note(SLUG, "test", "priority", "Срочно")
+    with pytest.raises(RecorderError, match="длинное число"):
+        service.set_note(SLUG, "test", "labels", "счёт 20208000900100001001")
+    service.rerecord(SLUG)
+    detail = service.detail(SLUG)
+    assert (detail["description"], detail["preconditions"], detail["priority"], detail["labels"]) == (
+        "Проверяет создание платежа\nоперационистом", "Есть счёт", "Высокий", ["платежи", "смоук"])
+    service.set_note(SLUG, "test", "priority", "Средний")
+    service.set_note(SLUG, "test", "labels", "")
+    service.set_note(SLUG, "test", "desc", "")
+    assert "Приоритет" not in code_of() and "Метки" not in code_of() and "Описание" not in code_of()
+    assert service.detail(SLUG)["preconditions"] == "Есть счёт"
     compile(code_of(), "x", "exec")
 
 

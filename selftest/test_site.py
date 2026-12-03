@@ -246,6 +246,15 @@ def test_record_edit_and_run(site: Site, ui: Page):
     expect(ui.locator(".toast")).to_have_text("Сохранено")
     code = site.code(slug)
     assert "#   Пользователь вошёл в систему" in code and "# Ожидается: Открылась карточка платежа" in code
+    # поля карточки как в трекере задач: описание, приоритет, метки
+    ui.get_by_label("Описание").fill("Проверяет создание платежа")
+    ui.get_by_label("Метки").fill("платежи, смоук")
+    ui.keyboard.press("Enter")
+    expect(ui.locator(".tags .loz")).to_have_text(["платежи", "смоук"])
+    ui.get_by_label("Приоритет").select_option("Высокий")
+    expect(ui.locator("#list .item svg title")).to_have_text("Приоритет: Высокий")
+    code = site.code(slug)
+    assert "#   Проверяет создание платежа" in code and "# Приоритет: Высокий" in code and "# Метки: платежи, смоук" in code
     # реальные данные в описание не пускаем
     note = ui.get_by_label("Шаг 2: ожидаемый результат")
     note.fill("Счёт 20208000900100001001 найден")
@@ -259,7 +268,7 @@ def test_record_edit_and_run(site: Site, ui: Page):
 
     run_and_wait(site, ui)
     expect(strip(ui)).to_contain_text("прошёл")
-    expect(ui.locator(".facts-card .loz")).to_have_text("Прошёл")
+    expect(ui.locator(".facts-card .loz >> nth=0")).to_have_text("Прошёл")
 
     # меняем данные прямо в шаге: тест должен упасть на проверке стенда, и сайт объясняет где
     ui.get_by_label("Значение schet_poluchatelya").fill("123")
@@ -276,7 +285,7 @@ def test_record_edit_and_run(site: Site, ui: Page):
     expect(ui.locator("#list .loz")).to_contain_text(["Упал"])
     ui.get_by_title("На главную").click()
     expect(ui.get_by_role("button", name=re.compile("Перезапустить упавшие"))).to_be_visible()
-    expect(ui.locator(".ring b")).to_have_text("0%")
+    expect(ui.locator(".counts .bad b")).to_have_text("1")
 
 
 def test_step_buttons(site: Site, ui: Page):

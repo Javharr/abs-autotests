@@ -157,11 +157,36 @@ def drop_focus_clicks(source: str) -> str:
     return "".join(line for number, line in enumerate(source.splitlines(keepends=True), start=1) if number not in drop)
 
 
+def drop_context_fixture(source: str) -> str:
+    """Убирает фикстуру browser_context_args, которую рекордер дописывает в запись.
+
+    Рекордер запускается с параметрами (например, --ignore-https-errors) и переносит их в запись
+    в виде своей фикстуры. Она перекрывает общую из conftest.py, и тест остаётся без адреса стенда
+    и без входа: page.goto("/") падает. Параметры вкладки задаются в одном месте - в conftest.py.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    drop: set[int] = set()
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "browser_context_args":
+            first = min([node.lineno] + [d.lineno for d in node.decorator_list])
+            drop.update(range(first, node.end_lineno + 1))
+    if not drop:
+        return source
+    lines = [line for number, line in enumerate(source.splitlines(keepends=True), start=1) if number not in drop]
+    code = re.sub(r"\n{4,}", "\n\n\n", "".join(lines))
+    if not re.search(r"\bpytest\.", code):
+        code = re.sub(r"^import pytest\n", "", code, count=1, flags=re.M)
+    return code
+
+
 def sanitize(source: str, slug: str, base_url: str = "", title: str = "",
              existing: dict[str, str] | None = None, reserved: set[str] | None = None) -> Result:
     """existing - уже занятые ключи данных (при дозаписи шагов в готовый тест-кейс),
     reserved - названия, которые занимать нельзя (ключи блоков)."""
-    source = drop_focus_clicks(source)
+    source = drop_focus_clicks(drop_context_fixture(source))
     tree = ast.parse(source)
     calls = sorted(
         (n for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)),
